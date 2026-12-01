@@ -1,8 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '@/convex/_generated/api'
-import { SiteNav, FictionalBanner } from '@/components/site-nav'
+import type { Id } from '@/convex/_generated/dataModel'
+import { SiteNav, FictionalBanner, RelatedApps } from '@/components/site-nav'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -13,6 +14,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { CheckCircle2, CircleAlert, Send } from 'lucide-react'
+import { SOURCES, SPECIAL_LABEL, SPECIAL_SITUATIONS, type Source, type SpecialSituation } from '@/convex/caseRules'
 import siteMetadata from '@/metadata.json'
 
 const meta = siteMetadata['/']
@@ -36,16 +38,23 @@ const SERIOUSNESS_OPTIONS: { value: SeriousnessCriterion; label: string }[] = [
 type Result = { reportId: string; referenceNumber: string; isExpedited: boolean; reporterEmail: string }
 
 function IntakePage() {
-  const products = useQuery(api.ae.listProducts, {})
+  const companies = useQuery(api.companies.listPublic, {})
+  const [companyId, setCompanyId] = useState<Id<'companies'> | ''>('')
+  const chosenCompany = companyId || (companies?.find((c) => c.name.startsWith('Demo Pharma'))?.id ?? companies?.[0]?.id ?? '')
+  const products = useQuery(api.companies.listProductsPublic, chosenCompany ? { companyId: chosenCompany } : 'skip')
   const createReport = useMutation(api.ae.create)
 
   const [productId, setProductId] = useState('')
+  const [source, setSource] = useState<Source>('spontaneous')
+  const [studyId, setStudyId] = useState('')
   const [patientAgeYears, setPatientAgeYears] = useState('')
   const [patientSex, setPatientSex] = useState<'male' | 'female' | 'unknown'>('unknown')
+  const [patientInitials, setPatientInitials] = useState('')
   const [eventTerm, setEventTerm] = useState('')
-  const eventTermOptions = useQuery(api.ae.listEventTerms, productId ? { productId } : 'skip')
+  const eventTermOptions = useQuery(api.companies.listEventTermsFor, productId && chosenCompany ? { companyId: chosenCompany, productId } : 'skip')
   const [eventDescription, setEventDescription] = useState('')
   const [eventOnsetDate, setEventOnsetDate] = useState('')
+  const [awareDate, setAwareDate] = useState('')
   const [reporterName, setReporterName] = useState('')
   const [reporterEmail, setReporterEmail] = useState('')
   const [reporterType, setReporterType] = useState<'healthcare_professional' | 'consumer' | 'other'>('healthcare_professional')
@@ -53,13 +62,17 @@ function IntakePage() {
   // Honeypot — real people never see this field (it is positioned off-screen and skipped by keyboard and screen readers).
   const [website, setWebsite] = useState('')
   const [seriousness, setSeriousness] = useState<Set<SeriousnessCriterion>>(new Set())
+  const [special, setSpecial] = useState<Set<SpecialSituation>>(new Set())
 
   const [state, setState] = useState<'idle' | 'submitting' | 'error'>('idle')
   const [error, setError] = useState('')
   const [result, setResult] = useState<Result | null>(null)
 
-  function toggleSeriousness(value: SeriousnessCriterion) {
-    setSeriousness((prev) => {
+  // Day 0 defaults to today; set only after mounting so the server and first client render match.
+  useEffect(() => { if (!awareDate) setAwareDate(new Date().toISOString().slice(0, 10)) }, [awareDate])
+
+  function toggle<T>(set: (f: (prev: Set<T>) => Set<T>) => void, value: T) {
+    set((prev) => {
       const next = new Set(prev)
       if (next.has(value)) next.delete(value)
       else next.add(value)
@@ -68,9 +81,10 @@ function IntakePage() {
   }
 
   function resetForm() {
-    setProductId(''); setPatientAgeYears(''); setPatientSex('unknown'); setEventTerm(''); setEventDescription('')
+    setProductId(''); setPatientAgeYears(''); setPatientSex('unknown'); setPatientInitials(''); setEventTerm(''); setEventDescription('')
     setEventOnsetDate(''); setReporterName(''); setReporterEmail(''); setReporterType('healthcare_professional')
-    setCausality('possible'); setSeriousness(new Set()); setWebsite('')
+    setCausality('possible'); setSeriousness(new Set()); setSpecial(new Set()); setWebsite(''); setSource('spontaneous'); setStudyId('')
+    setAwareDate(new Date().toISOString().slice(0, 10))
   }
 
   async function onSubmit(e: React.FormEvent) {
@@ -83,6 +97,7 @@ function IntakePage() {
         productId,
         patientAgeYears: patientAgeYears ? Number(patientAgeYears) : undefined,
         patientSex,
+        patientInitials: patientInitials || undefined,
         eventTerm,
         eventDescription,
         eventOnsetDate,
@@ -92,6 +107,11 @@ function IntakePage() {
         causality,
         seriousnessCriteria: [...seriousness],
         website,
+        companyId: chosenCompany || undefined,
+        source,
+        studyId: source === 'study' ? studyId : undefined,
+        specialSituations: [...special],
+        awareDate: awareDate || undefined,
       })
       setResult({ ...res, reporterEmail: submittedEmail })
       setState('idle')
@@ -102,6 +122,8 @@ function IntakePage() {
     }
   }
 
+  const noEventAllowed = special.size > 0
+
   return (
     <div className="min-h-screen bg-background">
       <SiteNav />
@@ -110,9 +132,9 @@ function IntakePage() {
       <main className="mx-auto max-w-2xl px-6 py-10">
         <h1 className="text-2xl font-semibold text-ink">Report an adverse event</h1>
         <p className="mt-1.5 text-sm text-ink-soft">
-          Submitting this form classifies the report automatically — seriousness, expectedness (checked against the product's reference safety
-          information), and whether it triggers expedited regulatory reporting. You get an emailed confirmation with a reference number, and the
-          safety team is notified of every report, with urgent handling for expedited cases.
+          Submitting this form checks that the report is a valid case and classifies it: seriousness, expectedness (against the product's reference
+          safety information in force on the onset date), causality, and the deadline for each regulator (FDA, EMA, CDSCO), counted from the day the
+          company first knew. You get an emailed confirmation with a reference number, and the safety team is notified of every report.
         </p>
 
         {result && (
@@ -124,8 +146,8 @@ function IntakePage() {
             <AlertDescription className="text-ink-soft">
               A confirmation with this reference number is being emailed to {result.reporterEmail}. Keep the number for any follow-up.{' '}
               {result.isExpedited
-                ? 'This report was classified serious, unexpected, and causally related or possible, so it was escalated to the safety team as an expedited case.'
-                : 'This report did not meet the criteria for expedited reporting; the safety team has been notified and it will go into the next periodic safety report.'}
+                ? 'This report has at least one expedited deadline (15 days or less), so it was escalated to the safety team.'
+                : 'This report has no expedited deadline; the safety team has been notified. If information was missing, you will get an email asking for it.'}
             </AlertDescription>
           </Alert>
         )}
@@ -138,6 +160,16 @@ function IntakePage() {
             </CardHeader>
             <CardContent className="space-y-4">
               <div>
+                <Label htmlFor="company">Company</Label>
+                <Select value={chosenCompany} onValueChange={(v) => { setCompanyId(v as Id<'companies'>); setProductId(''); setEventTerm('') }}>
+                  <SelectTrigger id="company" className="mt-1.5 w-full"><SelectValue placeholder="Select a company…" /></SelectTrigger>
+                  <SelectContent>
+                    {(companies ?? []).map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <p className="mt-1 text-xs text-ink-soft">Each company is a fictional demo with its own products and safety team.</p>
+              </div>
+              <div>
                 <Label htmlFor="product">Product</Label>
                 <Select value={productId} onValueChange={setProductId} required>
                   <SelectTrigger id="product" className="mt-1.5 w-full"><SelectValue placeholder="Select a product…" /></SelectTrigger>
@@ -148,12 +180,29 @@ function IntakePage() {
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
+                  <Label htmlFor="source">Where the report comes from</Label>
+                  <Select value={source} onValueChange={(v) => setSource(v as Source)}>
+                    <SelectTrigger id="source" className="mt-1.5 w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {SOURCES.map((s) => <SelectItem key={s.id} value={s.id}>{s.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {source === 'study' && (
+                  <div>
+                    <Label htmlFor="studyId">Study</Label>
+                    <Input id="studyId" value={studyId} onChange={(e) => setStudyId(e.target.value)} placeholder="e.g. HRP-301" maxLength={40} className="mt-1.5" />
+                  </div>
+                )}
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
                   <Label htmlFor="eventTerm">Adverse event term</Label>
-                  <Input id="eventTerm" required value={eventTerm} onChange={(e) => setEventTerm(e.target.value)} placeholder="e.g. nausea, rash, syncope" className="mt-1.5" list="eventTermOptions" autoComplete="off" />
+                  <Input id="eventTerm" required={!noEventAllowed} value={eventTerm} onChange={(e) => setEventTerm(e.target.value)} placeholder="e.g. nausea, rash, syncope" className="mt-1.5" list="eventTermOptions" autoComplete="off" />
                   <datalist id="eventTermOptions">
                     {(eventTermOptions ?? []).map((t) => <option key={t} value={t} />)}
                   </datalist>
-                  <p className="mt-1 text-xs text-ink-soft">Pick a suggestion or type your own. Everyday wording such as “throwing up” is matched to the clinical term.</p>
+                  <p className="mt-1 text-xs text-ink-soft">Pick a suggestion or type your own. Everyday wording such as “throwing up” or “shingles” is coded to the clinical term.{noEventAllowed ? ' Leave it empty if there was no adverse event.' : ''}</p>
                 </div>
                 <div>
                   <Label htmlFor="onsetDate">Onset date</Label>
@@ -164,14 +213,30 @@ function IntakePage() {
                 <Label htmlFor="description">Event description</Label>
                 <Textarea id="description" required rows={4} value={eventDescription} onChange={(e) => setEventDescription(e.target.value)} placeholder="Describe what happened, timing relative to dosing, and any relevant history." className="mt-1.5" />
               </div>
+              <div>
+                <p className="text-sm font-medium text-ink">Special situations</p>
+                <p className="text-xs text-ink-soft">Collected even when there was no adverse event.</p>
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  {SPECIAL_SITUATIONS.map((s) => (
+                    <label key={s} className="flex items-center gap-2.5 text-sm text-ink">
+                      <Checkbox checked={special.has(s)} onCheckedChange={() => toggle(setSpecial, s)} /> {SPECIAL_LABEL[s]}
+                    </label>
+                  ))}
+                </div>
+              </div>
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-base">Patient</CardTitle>
+              <CardDescription>At least one of age, sex or initials makes the patient identifiable; without it the report is not yet a valid case.</CardDescription>
             </CardHeader>
-            <CardContent className="grid gap-4 sm:grid-cols-2">
+            <CardContent className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <Label htmlFor="initials">Initials (optional)</Label>
+                <Input id="initials" value={patientInitials} onChange={(e) => setPatientInitials(e.target.value)} maxLength={10} className="mt-1.5" />
+              </div>
               <div>
                 <Label htmlFor="age">Age (years, optional)</Label>
                 <Input id="age" type="number" min={0} max={120} value={patientAgeYears} onChange={(e) => setPatientAgeYears(e.target.value)} className="mt-1.5" />
@@ -198,7 +263,7 @@ function IntakePage() {
             <CardContent className="space-y-2.5">
               {SERIOUSNESS_OPTIONS.map((opt) => (
                 <label key={opt.value} className="flex items-center gap-2.5 text-sm text-ink">
-                  <Checkbox checked={seriousness.has(opt.value)} onCheckedChange={() => toggleSeriousness(opt.value)} />
+                  <Checkbox checked={seriousness.has(opt.value)} onCheckedChange={() => toggle(setSeriousness, opt.value)} />
                   {opt.label}
                 </label>
               ))}
@@ -208,7 +273,7 @@ function IntakePage() {
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-base">Causality</CardTitle>
-              <CardDescription>Your assessment of whether the product could have caused this event.</CardDescription>
+              <CardDescription>Your assessment of whether the product could have caused this event. For spontaneous reports the company treats causality as implied; for study and solicited reports it matters.</CardDescription>
             </CardHeader>
             <CardContent>
               <RadioGroup value={causality} onValueChange={(v) => setCausality(v as typeof causality)} className="gap-2.5">
@@ -234,7 +299,7 @@ function IntakePage() {
                 <Label htmlFor="reporterEmail">Email</Label>
                 <Input id="reporterEmail" required type="email" value={reporterEmail} onChange={(e) => setReporterEmail(e.target.value)} className="mt-1.5" />
               </div>
-              <div className="sm:col-span-2">
+              <div>
                 <Label htmlFor="reporterType">Reporter type</Label>
                 <Select value={reporterType} onValueChange={(v) => setReporterType(v as typeof reporterType)}>
                   <SelectTrigger id="reporterType" className="mt-1.5 w-full"><SelectValue /></SelectTrigger>
@@ -244,6 +309,11 @@ function IntakePage() {
                     <SelectItem value="other">Other</SelectItem>
                   </SelectContent>
                 </Select>
+              </div>
+              <div>
+                <Label htmlFor="awareDate">Date the company first received it (Day 0)</Label>
+                <Input id="awareDate" type="date" value={awareDate} onChange={(e) => setAwareDate(e.target.value)} className="mt-1.5" />
+                <p className="mt-1 text-xs text-ink-soft">Leave as today, unless you are entering a report the company received earlier (for example from the literature).</p>
               </div>
             </CardContent>
           </Card>
@@ -260,6 +330,7 @@ function IntakePage() {
           </Button>
         </form>
       </main>
+      <RelatedApps />
     </div>
   )
 }

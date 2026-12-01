@@ -65,11 +65,11 @@ export async function resolveProduct(ctx: Db, company: Doc<"companies"> | null, 
   if (!id) return null
   const doc = await ctx.db.get(id)
   if (!doc || doc.companyId !== company._id) return null
-  return { id: doc._id, name: doc.name, description: doc.description, knownEvents: doc.knownEvents }
+  return { id: doc._id, name: doc.name, description: doc.description, knownEvents: doc.knownEvents, reference: doc.reference }
 }
 
 export async function listCompanyProducts(ctx: Db, c: Doc<"companies">): Promise<ProductRef[]> {
   if (c.isDefault) return PRODUCTS
   const docs = await ctx.db.query("companyProducts").withIndex("by_companyId", (q) => q.eq("companyId", c._id)).collect()
-  return docs.map((d) => ({ id: d._id, name: d.name, description: d.description, knownEvents: d.knownEvents }))
+  return docs.map((d) => ({ id: d._id, name: d.name, description: d.description, knownEvents: d.knownEvents, reference: d.reference }))
 }

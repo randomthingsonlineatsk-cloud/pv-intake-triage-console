@@ -7,12 +7,18 @@ Adverse-event intake and triage workflow demo for pharmacovigilance.
 > This is a fictional, educational demonstration. Do not use it for real patient data, clinical decisions or regulatory submissions.
 
 ## Features
-- Public adverse-event report form with a reference number for each report
-- Automatic classification: serious / expected / expedited, with 7-day and 15-day reporting clocks
-- Email confirmation to the reporter and alerts to the safety team
-- Sign-in-gated team dashboard with tasks, status tracking and an audit log
-- Possible-duplicate flags, event-term suggestions and deadline reminders
-- Follow-up queries sent to reporters
+- Fictional demo companies: a public company list on the report form, and a private dashboard link per company
+- Valid-case check (ICH E2D: identifiable patient, reporter, suspect product, adverse event) and Day 0; the reporter is asked automatically for missing information
+- Report source (spontaneous, clinical study, solicited, literature) and special situations (pregnancy, overdose, medication error, lack of effect, off-label use, occupational exposure)
+- Expectedness against reference safety information imported as a file: an RSI file from the Protocol Builder (the RSI in force on the onset date, by region) or a CCSI file from the Labelling Workbench
+- Event terms coded with the Study Medical Dictionary from the Medical Coding Trainer (app-made, not MedDRA)
+- Deadlines per regulator: FDA (21 CFR 312.32, 314.80), EMA (EU CTR Article 42, GVP Module VI) and CDSCO (NDCT Rules 2019)
+- Company causality (WHO-UMC) and medical review by a second person, then the case is locked
+- Follow-up information as new case versions, with a history of what changed
+- E2B(R3)-shaped XML per case (training file)
+- Signal detection by disproportionality (PRR), with a signal file for the Labelling Workbench
+- Study cases page: the HRP-301 trial SAEs with narratives and an export for the CSR & Narrative Studio, SAE reconciliation with the CDM Query & Edit-Check Console export, and a DSUR line listing from the Protocol Builder's DSUR inputs
+- Email confirmations and team alerts, tasks, status tracking, audit log, duplicate flags and deadline reminders
 
 ## Tech stack
 TanStack Start, React, Tailwind CSS, Convex (database, auth, scheduled jobs). Built on Macaly Cloud.

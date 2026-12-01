@@ -1,0 +1,70 @@
+{
+ "format": "protocol-builder/rsi",
+ "schema": 1,
+ "product": {
+  "id": "lumiravostat",
+  "name": "lumiravostat (Ostrevia)",
+  "code": "HRP-4417",
+  "authorised": false
+ },
+ "versions": [
+  {
+   "edition": 2,
+   "effective": {
+    "US": "2024-11-20",
+    "EU": "2025-01-28",
+    "IN": "2025-02-14"
+   },
+   "terms": [
+    {
+     "term": "Alanine aminotransferase increased",
+     "soc": "Investigations",
+     "frequency": "Common (2 of 64)",
+     "aka": [
+      "ALT increased"
+     ],
+     "seriousCases": 2,
+     "exposed": 64,
+     "source": "HRP-102 and HRP-103"
+    }
+   ]
+  },
+  {
+   "edition": 3,
+   "effective": {
+    "US": "2025-11-15",
+    "EU": "2026-01-20",
+    "IN": "2026-02-10"
+   },
+   "terms": [
+    {
+     "term": "Upper respiratory tract infection",
+     "soc": "Infections and infestations",
+     "frequency": "Very common (12%)",
+     "aka": [
+      "upper respiratory tract infections",
+      "URTI"
+     ],
+     "exposed": 180,
+     "source": "HRP-201, data cut 2025-09-30"
+    },
+    {
+     "term": "Alanine aminotransferase increased",
+     "soc": "Investigations",
+     "frequency": "Common (3%)",
+     "aka": [
+      "raised ALT",
+      "ALT increased",
+      "ALT above"
+     ],
+     "seriousCases": 2,
+     "exposed": 180,
+     "source": "HRP-201, data cut 2025-09-30",
+     "note": "2 cases of ALT above 5 × ULN led to hospital admission for investigation; both resolved"
+    }
+   ]
+  }
+ ],
+ "rules": "Judge a serious suspected reaction against the version in force on its onset date in the region (CTR Q&A 7.21). EU and India: unexpected if the term is not listed, if the case goes beyond it in specificity or severity, if it now occurs more often than stated, or if it is fatal or life-threatening and the product is not authorised. US: unexpected if not listed in the IB at the specificity or severity seen (21 CFR 312.32(a)).",
+ "terms": "App-made terms list in the style of MedDRA; not MedDRA."
+}

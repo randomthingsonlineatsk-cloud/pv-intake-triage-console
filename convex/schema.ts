@@ -1,6 +1,7 @@
 import { defineSchema, defineTable } from "convex/server"
 import { v } from "convex/values"
 import { authTables } from "@convex-dev/auth/server"
+import { caseFields, changeValidator } from "./caseFields"
 
 const seriousnessCriterion = v.union(
   v.literal("death"),
@@ -75,6 +76,13 @@ export default defineSchema({
     lastEscalationStage: v.optional(v.union(v.literal("due_soon"), v.literal("overdue"))),
     // Owning company. Missing on reports created before multi-company support (= default company).
     companyId: v.optional(v.id("companies")),
+    // How expectedness was decided when the product had an imported reference
+    // (RSI or CCSI file, see convex/referenceInfo.ts). Frozen with the decision.
+    referenceBasis: v.optional(v.string()),
+    // Case handling (convex/caseRules.ts): source, special situations, validity
+    // and Day 0, deadlines per regulator, company causality and medical review,
+    // version, and the coded term.
+    ...caseFields,
   })
     .index("by_companyId", ["companyId"])
     .index("by_status", ["status"])
@@ -82,6 +90,17 @@ export default defineSchema({
     .index("by_isExpedited_status", ["isExpedited", "status"])
     .index("by_referenceNumber", ["referenceNumber"])
     .index("by_reporterEmail", ["reporterEmail"]),
+
+  // One row per follow-up version of a case: what changed, when the company
+  // received it, and who entered it. Append-only, like the audit log.
+  caseVersions: defineTable({
+    reportId: v.id("aeReports"),
+    version: v.number(),
+    receivedDate: v.string(),
+    actorEmail: v.string(),
+    note: v.string(),
+    changes: v.array(changeValidator),
+  }).index("by_reportId", ["reportId"]),
 
   // A per-report change log for status transitions — who (which signed-in
   // team email) changed what, and when. Append-only; nothing here is ever
@@ -175,5 +194,8 @@ export default defineSchema({
     name: v.string(),
     description: v.string(),
     knownEvents: v.array(v.string()), // the product's reference safety information
+    // Imported reference: an RSI file from the Protocol Builder or a CCSI file
+    // from the Labelling Workbench. Shape: ProductReference in convex/referenceInfo.ts.
+    reference: v.optional(v.any()),
   }).index("by_companyId", ["companyId"]),
 })

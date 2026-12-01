@@ -109,6 +109,21 @@ function MembershipCheck({ children }: { children: React.ReactNode }) {
   return <>{children}</>
 }
 
+/** Signed in is enough: which companies the person can open is decided per company. */
+export function SignInGate({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      <AuthLoading>
+        <p className="mx-auto max-w-5xl px-6 py-10 text-sm text-ink-soft">Loading…</p>
+      </AuthLoading>
+      <Unauthenticated>
+        <SignInForm />
+      </Unauthenticated>
+      <Authenticated>{children}</Authenticated>
+    </>
+  )
+}
+
 export function TeamGate({ children }: { children: React.ReactNode }) {
   return (
     <>

@@ -10,5 +10,9 @@
   "/dashboard": {
     "title": "Dashboard — PV Intake Console",
     "description": "Triage queue of adverse event reports, open tasks, and alert delivery status."
+  },
+  "/trial-cases": {
+    "title": "Study SAE cases — PV Intake Console",
+    "description": "The HRP-301 clinical trial serious adverse event cases, shaped after ICH E2B(R3), with an export for the CSR & Narrative Studio."
   }
 }

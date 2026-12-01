@@ -5,6 +5,10 @@ import { internal } from "./_generated/api"
 import { getAuthUserId } from "@convex-dev/auth/server"
 import { PRODUCTS, findProduct, canonicalTerm, eventTermSuggestions } from "./pvReferenceData"
 import { nextReferenceNumber } from "./counters"
+import { judgeAgainst, type ProductReference } from "./referenceInfo"
+import { classifyCase, dueAt, isDate, SPECIAL_LABEL, SPECIAL_SITUATIONS, type Source, type SpecialSituation, type WhoUmc } from "./caseRules"
+import { caseFields, sourceValidator } from "./caseFields"
+import { codeTerm, sameConcept } from "./smd"
 import { checkIsTeamMember } from "./authz"
 import { companyRecipients, getDefaultCompany, resolveProduct } from "./companyLib"
 
@@ -34,14 +38,51 @@ const DAY_MS = 86_400_000
 const HOUR_MS = 3_600_000
 const RATE_LIMIT_MAX_PER_HOUR = 5
 
-function classify(seriousnessCriteria: string[], causality: string, eventTerm: string, product: { knownEvents: string[] }) {
-  const isSerious = seriousnessCriteria.length > 0
-  const canonical = canonicalTerm(eventTerm)
-  const isExpected = product.knownEvents.some((k) => canonicalTerm(k) === canonical)
-  const isExpedited = isSerious && !isExpected && causality !== "unrelated"
-  const fatalOrLifeThreatening = seriousnessCriteria.includes("death") || seriousnessCriteria.includes("life_threatening")
-  const expeditedDueAt = isExpedited ? Date.now() + (fatalOrLifeThreatening ? 7 : 15) * DAY_MS : undefined
-  return { isSerious, isExpected, isExpedited, expeditedDueAt, fatalOrLifeThreatening }
+// Expectedness: with an imported reference (RSI or CCSI file, see
+// convex/referenceInfo.ts) it comes from that file, the RSI version in force on
+// the onset date for a trial product; otherwise from the typed list of events.
+// Terms are compared through the synonym list and the coding dictionary (SMD).
+// Validity, Day 0, causality and the deadline per regulator: convex/caseRules.ts.
+export const termVariants = (s: string) => [...new Set([canonicalTerm(s), ...sameConcept(s), ...sameConcept(canonicalTerm(s))])]
+export const NO_EVENT = "No adverse event (special situation only)"
+export const todayUtc = () => new Date().toISOString().slice(0, 10)
+export const codeOf = (term: string) => (term ? codeTerm(term) ?? codeTerm(canonicalTerm(term)) : null)
+
+export interface AssessInput {
+  seriousnessCriteria: string[]
+  causality: "related" | "possible" | "unrelated"
+  eventTerm: string
+  onsetDate: string
+  source: Source
+  companyCausality?: WhoUmc
+  patientAgeYears?: number
+  patientSex: "male" | "female" | "unknown"
+  patientInitials?: string
+  reporterName: string
+  reporterEmail: string
+  specialSituations: string[]
+  awareDate: string
+}
+
+export function assess(product: { knownEvents: string[]; reference?: ProductReference }, a: AssessInput) {
+  const fatalOrLifeThreatening = a.seriousnessCriteria.includes("death") || a.seriousnessCriteria.includes("life_threatening")
+  const hasEvent = a.eventTerm.trim().length > 0
+  const judged = hasEvent && product.reference ? judgeAgainst(product.reference, a.eventTerm, a.onsetDate, fatalOrLifeThreatening, termVariants) : null
+  const ev = new Set(termVariants(a.eventTerm))
+  const isExpected = !hasEvent ? true : judged ? judged.isExpected : product.knownEvents.some((k) => termVariants(k).some((x) => ev.has(x)))
+  const c = classifyCase({
+    source: a.source, seriousnessCriteria: a.seriousnessCriteria, isExpected, reporterCausality: a.causality, companyCausality: a.companyCausality,
+    patient: { ageYears: a.patientAgeYears, sex: a.patientSex, initials: a.patientInitials }, reporter: { name: a.reporterName, email: a.reporterEmail },
+    eventTerm: a.eventTerm, specialSituations: a.specialSituations, awareDate: a.awareDate, onsetDate: a.onsetDate,
+  })
+  return {
+    isSerious: c.isSerious, isExpected, isExpedited: c.isExpedited, fatalOrLifeThreatening,
+    expeditedDueAt: c.earliestDue ? dueAt(c.earliestDue) : undefined,
+    referenceBasis: judged?.basis,
+    validity: { valid: c.valid, missing: c.missing, specialOnly: c.specialOnly },
+    deadlines: c.deadlines,
+    suspectedWhy: c.suspectedWhy,
+  }
 }
 
 export const listProducts = query({
@@ -236,6 +277,13 @@ export const create = mutation({
     website: v.optional(v.string()),
     // Which company the report is for. Omitted = the default company (older clients).
     companyId: v.optional(v.id("companies")),
+    // Case handling (all optional, for older clients): where the report came
+    // from, special situations, patient initials, and Day 0 if it is not today.
+    source: v.optional(sourceValidator),
+    studyId: v.optional(v.string()),
+    specialSituations: v.optional(v.array(v.string())),
+    patientInitials: v.optional(v.string()),
+    awareDate: v.optional(v.string()),
   },
   returns: v.object({ reportId: v.id("aeReports"), referenceNumber: v.string(), isExpedited: v.boolean() }),
   handler: async (ctx, args) => {
@@ -274,7 +322,13 @@ export const create = mutation({
     const reporterEmail = args.reporterEmail.trim().toLowerCase()
     const eventTerm = args.eventTerm.trim()
     if (!reporterName) throw new Error("Reporter name is required")
-    if (!eventTerm) throw new Error("Event term is required")
+    const specialSituations = [...new Set(args.specialSituations ?? [])].filter((s): s is SpecialSituation => (SPECIAL_SITUATIONS as readonly string[]).includes(s))
+    if (!eventTerm && specialSituations.length === 0) throw new Error("Give the adverse event, or tick a special situation")
+    const today = todayUtc()
+    const awareDate = isDate(args.awareDate) && args.awareDate <= today ? args.awareDate : today
+    const source: Source = args.source ?? "spontaneous"
+    const studyId = args.studyId?.trim().slice(0, 40) || undefined
+    const patientInitials = args.patientInitials?.trim().slice(0, 10) || undefined
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(reporterEmail)) throw new Error("Enter a valid reporter email address")
 
     // Rate limit: at most a handful of submissions per reporter email per
@@ -285,7 +339,12 @@ export const create = mutation({
     const recentCount = recent.filter((r) => Date.now() - r._creationTime < HOUR_MS).length
     if (recentCount >= RATE_LIMIT_MAX_PER_HOUR) throw new Error("Too many reports submitted from this email recently. Please try again later.")
 
-    const { isSerious, isExpected, isExpedited, expeditedDueAt, fatalOrLifeThreatening } = classify(args.seriousnessCriteria, args.causality, eventTerm, product)
+    const assessed = assess(product, {
+      seriousnessCriteria: args.seriousnessCriteria, causality: args.causality, eventTerm, onsetDate: args.eventOnsetDate, source,
+      patientAgeYears: args.patientAgeYears, patientSex: args.patientSex, patientInitials, reporterName, reporterEmail, specialSituations, awareDate,
+    })
+    const { isSerious, isExpected, isExpedited, expeditedDueAt, referenceBasis } = assessed
+    const coded = codeOf(eventTerm)
     const referenceNumber = await nextReferenceNumber(ctx)
     const canonical = canonicalTerm(eventTerm)
     const duplicate = await findPossibleDuplicate(ctx, {
@@ -302,7 +361,7 @@ export const create = mutation({
       productName: product.name,
       patientAgeYears: args.patientAgeYears,
       patientSex: args.patientSex,
-      eventTerm,
+      eventTerm: eventTerm || NO_EVENT,
       eventDescription: args.eventDescription.trim(),
       eventOnsetDate: args.eventOnsetDate,
       reporterName,
@@ -314,14 +373,31 @@ export const create = mutation({
       isExpected,
       isExpedited,
       expeditedDueAt,
+      referenceBasis,
+      source,
+      studyId,
+      specialSituations,
+      patientInitials,
+      awareDate,
+      validity: assessed.validity,
+      deadlines: assessed.deadlines,
+      suspectedWhy: assessed.suspectedWhy,
+      reviewStage: "entered",
+      version: 1,
+      eventPt: coded?.pt,
+      eventSoc: coded?.soc,
       status: "new",
     })
 
     await ctx.db.insert("tasks", {
       reportId,
-      title: isExpedited
-        ? `Submit expedited regulatory report (${fatalOrLifeThreatening ? "7-day" : "15-day"} timeline) — ${product.name}`
-        : `Include in next periodic safety report — ${product.name}`,
+      title: assessed.validity.specialOnly
+        ? `Record the special situation (${specialSituations.map((s) => SPECIAL_LABEL[s].toLowerCase()).join(", ")}): no adverse event, so not an ICSR — ${product.name}`
+        : !assessed.validity.valid
+          ? `Not yet a valid case: obtain ${assessed.validity.missing.join(" and ")} — ${product.name}`
+          : isExpedited
+            ? `Submit expedited reports: ${assessed.deadlines.filter((d) => d.days <= 15).map((d) => `${d.authority} by ${d.due}`).join(", ")} — ${product.name}`
+            : `Include in next periodic safety report${assessed.deadlines.length ? ` (${assessed.deadlines.map((d) => `${d.authority} ${d.days}-day by ${d.due}`).join(", ")})` : ""} — ${product.name}`,
       dueAt: expeditedDueAt,
       priority: isExpedited ? "urgent" : "routine",
       done: false,
@@ -350,13 +426,29 @@ export const create = mutation({
     })
     await ctx.scheduler.runAfter(0, internal.ae.dispatchAlert, { alertId: reporterAlertId })
 
+    // Validity check (ICH E2D): ask the reporter for the minimum information
+    // that is missing. No clock runs until it arrives.
+    if (!assessed.validity.valid && !assessed.validity.specialOnly) {
+      const message = `To process your report ${referenceNumber} we need ${assessed.validity.missing.join(" and ")}. Please reply with what you can share: a report becomes a case only when it has an identifiable patient, an identifiable reporter, a suspect product and an adverse event.`
+      const followUpAlertId = await ctx.db.insert("alerts", {
+        reportId,
+        kind: "followup_query",
+        recipientEmail: reporterEmail,
+        subject: `Information needed for your adverse event report — ${referenceNumber}`,
+        body: [`Dear ${reporterName},`, "", message, "", "This is an automated message from the PV Intake & Triage Console. All data is part of a fictional portfolio demonstration."].join("\n"),
+        status: "pending",
+      })
+      await ctx.db.insert("followUps", { reportId, direction: "to_reporter", authorEmail: "system (automatic validity check)", message, alertId: followUpAlertId })
+      await ctx.scheduler.runAfter(0, internal.ae.dispatchAlert, { alertId: followUpAlertId })
+    }
+
     // Team notification — every active recipient gets one, urgent-styled
     // for expedited reports and routine-styled otherwise.
     const recipients = company ? await companyRecipients(ctx, company) : await ctx.db.query("safetyTeamRecipients").collect()
     const activeRecipients = recipients.filter((r) => r.active)
     const prefix = company ? `[${company.name}] ` : ""
     const subject = isExpedited
-      ? `${prefix}URGENT: Expedited AE report due within ${fatalOrLifeThreatening ? "7 days" : "15 days"} — ${referenceNumber}`
+      ? `${prefix}URGENT: Expedited AE report due ${new Date(expeditedDueAt!).toISOString().slice(0, 10)} — ${referenceNumber}`
       : `${prefix}New adverse event report (routine) — ${referenceNumber}`
     const body = [
       isExpedited
@@ -368,6 +460,11 @@ export const create = mutation({
       `Product: ${product.name}`,
       `Reported event: ${eventTerm}`,
       ...(canonical !== eventTerm.toLowerCase() ? [`Matched to label term: ${canonical}`] : []),
+      ...(referenceBasis ? [`Expectedness: ${referenceBasis}`] : []),
+      `Source: ${source}${studyId ? ` (${studyId})` : ""}; Day 0: ${awareDate}${specialSituations.length ? `; special situations: ${specialSituations.map((s) => SPECIAL_LABEL[s].toLowerCase()).join(", ")}` : ""}`,
+      ...(coded ? [`Coded (SMD): ${coded.pt} (${coded.soc})`] : []),
+      ...(assessed.validity.valid || assessed.validity.specialOnly ? [] : [`NOT YET A VALID CASE: missing ${assessed.validity.missing.join(" and ")}. The reporter has been asked; no clock runs until it arrives.`]),
+      ...assessed.deadlines.map((d) => `${d.authority}: ${d.rule}, ${d.days} days from ${d.from}, due ${d.due}`),
       ...(duplicate ? [`POSSIBLE DUPLICATE of ${duplicate.referenceNumber} (same product and event, similar patient or same reporter). Review before reporting twice.`] : []),
       `Seriousness criteria: ${args.seriousnessCriteria.join(", ") || "none"}`,
       `Causality (reporter-assessed): ${args.causality}`,
@@ -465,14 +562,9 @@ export const dispatchAlert = internalAction({
 export const retryAlert = mutation({
   args: { alertId: v.id("alerts") },
   returns: v.union(v.object({ ok: v.literal(true) }), v.object({ ok: v.literal(false), code: v.literal("FORBIDDEN"), message: v.string() })),
-  handler: async (ctx, { alertId }) => {
-    const userId = await getAuthUserId(ctx)
-    const user = userId ? await ctx.db.get(userId) : null
-    if (!(await checkIsTeamMember(ctx, user?.email))) return { ok: false as const, code: "FORBIDDEN" as const, message: "You must be a signed-in team member." }
-    await ctx.db.patch(alertId, { status: "pending", error: undefined })
-    await ctx.scheduler.runAfter(0, internal.ae.dispatchAlert, { alertId })
-    return { ok: true as const }
-  },
+  // Retired when the dashboard became company-scoped (see convex/co.ts). Kept, inert, so older
+  // clients fail safely instead of reading or changing data across companies.
+  handler: async () => ({ ok: false as const, ...forbidden }),
 })
 
 export const reportValidator = v.object({
@@ -500,6 +592,8 @@ export const reportValidator = v.object({
   possibleDuplicateOf: v.optional(v.id("aeReports")),
   lastEscalationStage: v.optional(v.union(v.literal("due_soon"), v.literal("overdue"))),
   companyId: v.optional(v.id("companies")),
+  referenceBasis: v.optional(v.string()),
+  ...caseFields,
 })
 
 export async function requireTeamMember(ctx: Pick<QueryCtx, "db" | "auth">): Promise<{ ok: true; email: string } | { ok: false }> {
@@ -514,12 +608,9 @@ const forbidden = { code: "FORBIDDEN" as const, message: "You must be a signed-i
 export const listForTeam = query({
   args: {},
   returns: v.union(v.object({ ok: v.literal(true), reports: v.array(reportValidator) }), v.object({ ok: v.literal(false), code: v.literal("FORBIDDEN"), message: v.string() })),
-  handler: async (ctx) => {
-    const auth = await requireTeamMember(ctx)
-    if (!auth.ok) return { ok: false as const, ...forbidden }
-    const reports = await ctx.db.query("aeReports").order("desc").take(FEED_SIZE)
-    return { ok: true as const, reports }
-  },
+  // Retired when the dashboard became company-scoped (see convex/co.ts). Kept, inert, so older
+  // clients fail safely instead of reading or changing data across companies.
+  handler: async () => ({ ok: false as const, ...forbidden }),
 })
 
 export const taskValidator = v.object({
@@ -535,38 +626,25 @@ export const taskValidator = v.object({
 export const listTasksForTeam = query({
   args: {},
   returns: v.union(v.object({ ok: v.literal(true), tasks: v.array(taskValidator) }), v.object({ ok: v.literal(false), code: v.literal("FORBIDDEN"), message: v.string() })),
-  handler: async (ctx) => {
-    const auth = await requireTeamMember(ctx)
-    if (!auth.ok) return { ok: false as const, ...forbidden }
-    const tasks = await ctx.db.query("tasks").order("desc").take(FEED_SIZE)
-    return { ok: true as const, tasks }
-  },
+  // Retired when the dashboard became company-scoped (see convex/co.ts). Kept, inert, so older
+  // clients fail safely instead of reading or changing data across companies.
+  handler: async () => ({ ok: false as const, ...forbidden }),
 })
 
 export const completeTask = mutation({
   args: { taskId: v.id("tasks"), done: v.boolean() },
   returns: v.union(v.object({ ok: v.literal(true) }), v.object({ ok: v.literal(false), code: v.literal("FORBIDDEN"), message: v.string() })),
-  handler: async (ctx, { taskId, done }) => {
-    const auth = await requireTeamMember(ctx)
-    if (!auth.ok) return { ok: false as const, ...forbidden }
-    await ctx.db.patch(taskId, { done })
-    return { ok: true as const }
-  },
+  // Retired when the dashboard became company-scoped (see convex/co.ts). Kept, inert, so older
+  // clients fail safely instead of reading or changing data across companies.
+  handler: async () => ({ ok: false as const, ...forbidden }),
 })
 
 export const updateReportStatus = mutation({
   args: { reportId: v.id("aeReports"), status: v.union(v.literal("new"), v.literal("in_review"), v.literal("reported"), v.literal("closed")) },
   returns: v.union(v.object({ ok: v.literal(true) }), v.object({ ok: v.literal(false), code: v.literal("FORBIDDEN"), message: v.string() })),
-  handler: async (ctx, { reportId, status }) => {
-    const auth = await requireTeamMember(ctx)
-    if (!auth.ok) return { ok: false as const, ...forbidden }
-    const report = await ctx.db.get(reportId)
-    if (report && report.status !== status) {
-      await ctx.db.patch(reportId, { status })
-      await ctx.db.insert("auditLog", { reportId, actorEmail: auth.email, action: "status_change", fromValue: report.status, toValue: status })
-    }
-    return { ok: true as const }
-  },
+  // Retired when the dashboard became company-scoped (see convex/co.ts). Kept, inert, so older
+  // clients fail safely instead of reading or changing data across companies.
+  handler: async () => ({ ok: false as const, ...forbidden }),
 })
 
 export const listAuditLog = query({
@@ -575,12 +653,9 @@ export const listAuditLog = query({
     v.object({ ok: v.literal(true), entries: v.array(v.object({ _id: v.id("auditLog"), _creationTime: v.number(), actorEmail: v.string(), action: v.string(), fromValue: v.optional(v.string()), toValue: v.optional(v.string()) })) }),
     v.object({ ok: v.literal(false), code: v.literal("FORBIDDEN"), message: v.string() }),
   ),
-  handler: async (ctx, { reportId }) => {
-    const auth = await requireTeamMember(ctx)
-    if (!auth.ok) return { ok: false as const, ...forbidden }
-    const entries = await ctx.db.query("auditLog").withIndex("by_reportId", (q) => q.eq("reportId", reportId)).order("desc").take(50)
-    return { ok: true as const, entries }
-  },
+  // Retired when the dashboard became company-scoped (see convex/co.ts). Kept, inert, so older
+  // clients fail safely instead of reading or changing data across companies.
+  handler: async () => ({ ok: false as const, ...forbidden }),
 })
 
 export const alertValidator = v.object({
@@ -605,10 +680,7 @@ export const alertValidator = v.object({
 export const listAlertsForTeam = query({
   args: {},
   returns: v.union(v.object({ ok: v.literal(true), alerts: v.array(alertValidator) }), v.object({ ok: v.literal(false), code: v.literal("FORBIDDEN"), message: v.string() })),
-  handler: async (ctx) => {
-    const auth = await requireTeamMember(ctx)
-    if (!auth.ok) return { ok: false as const, ...forbidden }
-    const alerts = await ctx.db.query("alerts").order("desc").take(FEED_SIZE)
-    return { ok: true as const, alerts }
-  },
+  // Retired when the dashboard became company-scoped (see convex/co.ts). Kept, inert, so older
+  // clients fail safely instead of reading or changing data across companies.
+  handler: async () => ({ ok: false as const, ...forbidden }),
 })

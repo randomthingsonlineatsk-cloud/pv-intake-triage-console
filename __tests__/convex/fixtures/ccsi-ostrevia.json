@@ -1,0 +1,90 @@
+{
+ "kind": "labelling-workbench/ccsi",
+ "schema": 1,
+ "createdAt": "2026-11-30T00:00:00.000Z",
+ "notice": "Training only. Fictional product; reference safety information for practice.",
+ "app": {
+  "name": "Labelling Workbench",
+  "author": "Khan Gulrez Shagufa Fazal Ahmed"
+ },
+ "userId": null,
+ "classId": null,
+ "product": {
+  "id": "nce-tablet",
+  "brandName": "Ostrevia",
+  "inn": "lumiravostat"
+ },
+ "ccds": {
+  "version": "3.0",
+  "effective": "2026-08-03",
+  "owner": "Halcyon Ridge Pharmaceuticals (fictional), Global Labelling"
+ },
+ "statements": [
+  {
+   "key": "dose-labs",
+   "heading": "Posology",
+   "text": "Before starting: test for latent tuberculosis and obtain blood counts and liver enzymes. Do not start if the absolute lymphocyte count is below 500 cells/mm3 or the absolute neutrophil count is below 1,000 cells/mm3."
+  },
+  {
+   "key": "dose-hep",
+   "heading": "Posology",
+   "text": "Moderate hepatic impairment (Child-Pugh B): 10 mg once daily. Not recommended in severe hepatic impairment."
+  },
+  {
+   "key": "dose-cyp",
+   "heading": "Posology",
+   "text": "With strong CYP3A4 inhibitors: 10 mg once daily."
+  },
+  {
+   "key": "ci-hyp",
+   "heading": "Contraindications",
+   "text": "Hypersensitivity to lumiravostat or to any of the excipients."
+  },
+  {
+   "key": "wp-inf",
+   "heading": "Special warnings and precautions",
+   "text": "Serious infections, some fatal, including pneumonia, cellulitis and herpes zoster. Avoid in active serious infection; interrupt treatment if a serious infection develops."
+  },
+  {
+   "key": "wp-hz",
+   "heading": "Special warnings and precautions",
+   "text": "Consider vaccination against herpes zoster, in line with local guidance, before starting treatment. Live vaccines should not be given during treatment."
+  },
+  {
+   "key": "wp-mal",
+   "heading": "Special warnings and precautions",
+   "text": "Malignancies, including lymphoma and non-melanoma skin cancer, have been observed."
+  },
+  {
+   "key": "wp-thr",
+   "heading": "Special warnings and precautions",
+   "text": "Thrombosis, including deep venous thrombosis and pulmonary embolism. Avoid in patients at increased risk; discontinue promptly if symptoms occur."
+  },
+  {
+   "key": "wp-lab",
+   "heading": "Special warnings and precautions",
+   "text": "Decreases in lymphocytes, neutrophils and haemoglobin, and increases in liver enzymes. Monitor at baseline, at 4 weeks and every 3 months."
+  },
+  {
+   "key": "wp-efd",
+   "heading": "Special warnings and precautions",
+   "text": "May cause fetal harm. Females of reproductive potential should use effective contraception during treatment and for 4 weeks after the last dose."
+  },
+  {
+   "key": "int-ind",
+   "heading": "Interactions",
+   "text": "Avoid strong CYP3A4 inducers (reduced exposure and efficacy)."
+  },
+  {
+   "key": "lact",
+   "heading": "Fertility, pregnancy and lactation",
+   "text": "Do not breastfeed during treatment and for 4 days after the last dose."
+  },
+  {
+   "key": "ar-common",
+   "heading": "Undesirable effects",
+   "text": "Very common or common adverse reactions: nasopharyngitis, headache, nausea, acne."
+  }
+ ],
+ "use": "Reference safety information: an adverse reaction in these statements is listed; one that is not is unlisted."
+}

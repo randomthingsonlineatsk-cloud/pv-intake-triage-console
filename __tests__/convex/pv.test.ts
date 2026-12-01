@@ -31,10 +31,12 @@ describe("synonyms and expectedness", () => {
     expect(canonicalTerm("something new")).toBe("something new")
   })
 
-  it("treats 'feeling sick' as the listed event nausea, so a serious case is not expedited", async () => {
+  it("treats 'feeling sick' as the listed event nausea: no FDA 15-day alert, but a serious ICSR still goes to the EMA in 15 days", async () => {
     const t = convexTest(schema, modules)
     const r = await t.mutation(api.ae.create, { ...base, eventTerm: "feeling sick", seriousnessCriteria: ["hospitalization"] })
-    expect(r.isExpedited).toBe(false)
+    const row = await t.run((ctx) => ctx.db.get(r.reportId))
+    expect(row?.isExpected).toBe(true)
+    expect(row?.deadlines?.map((d) => `${d.authority} ${d.days}`)).toEqual(["EMA 15"])
   })
 
   it("an unlisted serious related event is expedited", async () => {
@@ -118,14 +120,16 @@ describe("access control on new endpoints", () => {
   })
 
   it("lets a team member email the reporter and log a reply", async () => {
+    // the dashboard is company-scoped: the original demo company owns the legacy rows
     const t = convexTest(schema, modules)
+    const companyId = await t.run((ctx) => ctx.db.insert("companies", { name: "Demo Pharma (original demo)", slug: "demo-pharma", accessToken: "d".repeat(48), isDefault: true, createdByEmail: "system" }))
     await t.run((ctx) => ctx.db.insert("safetyTeamRecipients", { email: "a@team.test", name: "A", active: true }))
     const userId = await t.run((ctx) => ctx.db.insert("users", { email: "a@team.test" }))
     const as = t.withIdentity({ subject: `${userId}|session1` })
     const r = await t.mutation(api.ae.create, { ...base, eventTerm: "headache" })
-    expect((await as.mutation(api.followups.sendToReporter, { reportId: r.reportId, message: "What dose?" })).ok).toBe(true)
-    expect((await as.mutation(api.followups.logReply, { reportId: r.reportId, message: "10 mg" })).ok).toBe(true)
-    const list = await as.query(api.followups.listForReport, { reportId: r.reportId })
+    expect((await as.mutation(api.co.sendFollowUpToReporter, { companyId, reportId: r.reportId, message: "What dose?" })).ok).toBe(true)
+    expect((await as.mutation(api.co.logReporterReply, { companyId, reportId: r.reportId, message: "10 mg" })).ok).toBe(true)
+    const list = await as.query(api.co.followUps, { companyId, reportId: r.reportId })
     expect(list.ok && list.items.map((i) => i.direction)).toEqual(["to_reporter", "from_reporter"])
     const out = await t.run((ctx) => ctx.db.query("alerts").collect().then((a) => a.filter((x) => x.kind === "followup_query")))
     expect(out).toHaveLength(1)

@@ -10,6 +10,8 @@
 // something reports get inserted into — see convex/ae.ts for how it's used.
 // ---------------------------------------------------------------------------
 
+import { suggestedTerms, type ProductReference } from "./referenceInfo"
+
 export interface ProductRef {
   id: string
   name: string
@@ -18,6 +20,8 @@ export interface ProductRef {
    * information — matched case-insensitively against a reporter's free-text
    * event term. */
   knownEvents: string[]
+  /** Imported RSI or CCSI file; when present it decides expectedness instead of knownEvents. */
+  reference?: ProductReference
 }
 
 export const PRODUCTS: ProductRef[] = [
@@ -93,6 +97,6 @@ export const COMMON_EVENT_TERMS = [
   "palpitations", "seizure", "skin rash", "somnolence", "syncope", "tachycardia", "urticaria", "vomiting",
 ]
 
-export function eventTermSuggestions(product: { knownEvents: string[] }): string[] {
-  return [...new Set([...product.knownEvents, ...COMMON_EVENT_TERMS])].sort((a, b) => a.localeCompare(b))
+export function eventTermSuggestions(product: { knownEvents: string[]; reference?: ProductReference }): string[] {
+  return [...new Set([...product.knownEvents, ...suggestedTerms(product.reference, new Date().toISOString().slice(0, 10)), ...COMMON_EVENT_TERMS])].sort((a, b) => a.localeCompare(b))
 }
